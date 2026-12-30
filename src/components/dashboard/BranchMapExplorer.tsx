@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
+  ArrowLeft,
   Calculator,
   Compass,
   Eye,
@@ -121,14 +122,29 @@ export function BranchMapExplorer({
     return provinces.filter((p) => p.region === regionFilter);
   }, [provinces, regionFilter]);
 
-  const focusProvince = (p: ProvinceSummary) => {
-    setProvinceFilter(p.province);
-    setViewportTarget({
-      lat: p.centerLat,
-      lng: p.centerLng,
-      zoom: 10,
-      nonce: Date.now(),
-    });
+  const activeProvinceSummary: ProvinceSummary | null = useMemo(() => {
+    if (provinceFilter === 'ALL') return null;
+    return provinces.find((p) => p.province === provinceFilter) ?? null;
+  }, [provinces, provinceFilter]);
+
+  const selectProvince = (provinceName: string) => {
+    setProvinceFilter(provinceName);
+    setSelectedItem(null);
+    if (provinceName === 'ALL') {
+      setViewportTarget({
+        lat: 10.42,
+        lng: 106.12,
+        zoom: 8,
+        nonce: Date.now(),
+      });
+    } else {
+      // BranchMapCanvas sẽ tự động fitBounds ôm khít ranh giới thật của tỉnh này
+      const found = provinces.find((p) => p.province === provinceName);
+      if (found && regionFilter !== 'ALL' && found.region !== regionFilter) {
+        setRegionFilter('ALL');
+      }
+      setViewportTarget(null);
+    }
   };
 
   const focusBranch = (item: MappedBranchItem) => {
@@ -146,6 +162,7 @@ export function BranchMapExplorer({
     setProvinceFilter('ALL');
     setTierFilter('ALL');
     setSearchQuery('');
+    setSelectedItem(null);
     setViewportTarget({
       lat: 10.42,
       lng: 106.12,
@@ -166,12 +183,19 @@ export function BranchMapExplorer({
       .slice(0, 8);
   }, [allMappedItems, searchQuery]);
 
+  const sortedProvinceBranches = useMemo(() => {
+    return [...filteredItems].sort(
+      (a, b) =>
+        (b.branch.avgMonthlyRevenue ?? -1) - (a.branch.avgMonthlyRevenue ?? -1)
+    );
+  }, [filteredItems]);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* 3 Thẻ Tổng quan theo Vùng kinh tế */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {regions.map((r) => {
-          const isActive = regionFilter === r.region;
+          const isActive = regionFilter === r.region && provinceFilter === 'ALL';
           return (
             <button
               key={r.region}
@@ -180,6 +204,7 @@ export function BranchMapExplorer({
                 const nextRegion = isActive ? 'ALL' : r.region;
                 setRegionFilter(nextRegion);
                 setProvinceFilter('ALL');
+                setSelectedItem(null);
                 if (nextRegion === 'Miền Tây (ĐBSCL)') {
                   setViewportTarget({ lat: 10.0, lng: 105.65, zoom: 8, nonce: Date.now() });
                 } else if (nextRegion === 'Đông Nam Bộ') {
@@ -232,6 +257,63 @@ export function BranchMapExplorer({
         })}
       </div>
 
+      {/* Thanh chọn nhanh Tỉnh / Thành phố (1 bấm cô lập riêng 1 tỉnh) */}
+      <div className="print-card rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 shadow-lg">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+            <MapPin className="h-3.5 w-3.5 text-amber-400" />
+            <span>Chọn nhanh 1 Tỉnh / Thành phố để xem riêng trên bản đồ:</span>
+          </div>
+          {provinceFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => selectProvince('ALL')}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500 hover:text-slate-950 transition-colors"
+            >
+              <ArrowLeft className="h-3 w-3" />
+              Xem lại toàn bộ 23 tỉnh
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => selectProvince('ALL')}
+            className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all ${
+              provinceFilter === 'ALL'
+                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600 hover:text-white'
+            }`}
+          >
+            Tất cả ({provinces.length})
+          </button>
+          {visibleProvinces.map((p) => {
+            const active = provinceFilter === p.province;
+            return (
+              <button
+                key={p.province}
+                type="button"
+                onClick={() => selectProvince(active ? 'ALL' : p.province)}
+                className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
+                  active
+                    ? 'border-amber-500 bg-amber-500 text-slate-950 font-bold shadow-md shadow-amber-900/30'
+                    : 'border-slate-800 bg-slate-950/80 text-slate-300 hover:border-amber-500/50 hover:text-amber-200'
+                }`}
+              >
+                {p.province}{' '}
+                <span
+                  className={`ml-0.5 font-mono text-[11px] ${
+                    active ? 'text-slate-900' : 'text-slate-500'
+                  }`}
+                >
+                  ({p.totalBranches})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Thanh điều khiển Bản đồ */}
       <div className="print-card relative z-20 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-lg space-y-3">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -252,6 +334,7 @@ export function BranchMapExplorer({
                       key={item.branch.branchCode}
                       type="button"
                       onClick={() => {
+                        setProvinceFilter(item.geo.province);
                         focusBranch(item);
                         setSearchQuery('');
                       }}
@@ -280,6 +363,7 @@ export function BranchMapExplorer({
               onChange={(e) => {
                 setRegionFilter(e.target.value as 'ALL' | VietnamRegion);
                 setProvinceFilter('ALL');
+                setSelectedItem(null);
               }}
               aria-label="Lọc theo vùng"
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-amber-500"
@@ -293,19 +377,7 @@ export function BranchMapExplorer({
 
             <select
               value={provinceFilter}
-              onChange={(e) => {
-                const val = e.target.value;
-                setProvinceFilter(val);
-                const found = provinces.find((p) => p.province === val);
-                if (found) {
-                  setViewportTarget({
-                    lat: found.centerLat,
-                    lng: found.centerLng,
-                    zoom: 10,
-                    nonce: Date.now(),
-                  });
-                }
-              }}
+              onChange={(e) => selectProvince(e.target.value)}
               aria-label="Lọc theo tỉnh thành"
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-amber-500"
             >
@@ -344,7 +416,6 @@ export function BranchMapExplorer({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Chế độ tô màu */}
             <div className="flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
               <button
                 type="button"
@@ -370,7 +441,6 @@ export function BranchMapExplorer({
               </button>
             </div>
 
-            {/* Lớp nền bản đồ */}
             <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
               <Layers className="ml-1.5 h-3.5 w-3.5 text-slate-500" />
               {(
@@ -419,21 +489,74 @@ export function BranchMapExplorer({
         </div>
       </div>
 
-      {/* Khu vực Bản đồ (8 cột) + Bảng Xếp hạng Tỉnh & Chi tiết Chi nhánh chọn (4 cột) */}
+      {/* Khu vực Bản đồ (8 cột) + Cột phải thông minh (Xếp hạng Tỉnh / Chi nhánh riêng Tỉnh đang chọn) */}
       <div className="relative z-10 grid grid-cols-1 gap-6 xl:grid-cols-12">
         <div className="xl:col-span-8 space-y-3">
+          {/* Banner nổi bật khi đang xem RIÊNG 1 TỈNH */}
+          {activeProvinceSummary && (
+            <div className="rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-500/15 via-slate-900 to-slate-900 px-4 py-3 shadow-lg">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-md bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-950">
+                      Đang cô lập riêng tỉnh
+                    </span>
+                    <span className="text-xs text-slate-400">
+                      {activeProvinceSummary.region}
+                    </span>
+                  </div>
+                  <h3 className="mt-1 text-lg font-bold text-white">
+                    {activeProvinceSummary.province}
+                  </h3>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div>
+                    <div className="text-slate-400">Số chi nhánh</div>
+                    <div className="font-mono font-bold text-white">
+                      {activeProvinceSummary.totalBranches} CN{' '}
+                      <span className="font-normal text-slate-400">
+                        ({activeProvinceSummary.branchesWithRevenue} có DT)
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Tổng DT/tháng</div>
+                    <div className="font-mono font-bold text-emerald-300">
+                      {formatCompactVnd(activeProvinceSummary.totalMonthlyRevenue)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">DT TB / CN</div>
+                    <div className="font-mono font-bold text-amber-300">
+                      {formatMillions(activeProvinceSummary.avgMonthlyRevenue)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Mua Kho / DT</div>
+                    <div className="font-mono font-bold text-sky-300">
+                      {formatPercent(activeProvinceSummary.avgPurchaseRatio)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="relative rounded-2xl border border-slate-800 bg-slate-900/80 p-3 shadow-xl">
             <BranchMapCanvas
               items={filteredItems}
               tileStyle={tileStyle}
               colorMode={colorMode}
               showWarehouses={showWarehouses}
+              selectedProvince={provinceFilter}
               selectedBranchCode={selectedItem?.branch.branchCode ?? null}
               viewportTarget={viewportTarget}
               onSelectBranch={(item) => setSelectedItem(item)}
+              onSelectProvince={(prov) => selectProvince(prov)}
             />
 
-            {/* Chú giải bản đồ (Legend) */}
+            {/* Chú giải bản đồ */}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
               {colorMode === 'revenue' ? (
                 <div className="flex flex-wrap items-center gap-3">
@@ -556,89 +679,181 @@ export function BranchMapExplorer({
             </div>
           ) : (
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 px-4 py-3 text-xs text-slate-400">
-              💡 <strong>Mẹo thao tác:</strong> Di chuột vào bất kỳ chấm tròn nào để xem nhanh doanh thu &amp; nhập kho; bấm trực tiếp vào chấm tròn để soi hóa đơn KiotViet hoặc lấy làm mẫu mô phỏng đầu tư. Bấm vào 1 tỉnh bên phải để zoom thẳng vào tỉnh đó.
+              💡 <strong>Mẹo thao tác:</strong> Bấm trực tiếp lên bất kỳ <strong>Tỉnh nào trên bản đồ</strong> hoặc thanh chọn nhanh phía trên để khoanh vùng &amp; xem riêng tỉnh đó. Bấm vào từng chấm tròn để soi hóa đơn KiotViet hoặc mô phỏng mở chi nhánh mới.
             </div>
           )}
         </div>
 
-        {/* Cột phải: Xếp hạng doanh thu theo Tỉnh / Thành phố */}
+        {/* Cột phải: Xếp hạng 23 Tỉnh HOẶC Danh sách chi nhánh riêng của Tỉnh đang chọn */}
         <div className="xl:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-lg flex flex-col">
-          <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-sm font-semibold text-white">
-                Doanh thu theo Tỉnh / Thành phố ({visibleProvinces.length})
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                Bấm vào 1 tỉnh để zoom bản đồ tới khu vực đó
-              </p>
-            </div>
-            {provinceFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setProvinceFilter('ALL');
-                  setViewportTarget({ lat: 10.42, lng: 106.12, zoom: 8, nonce: Date.now() });
-                }}
-                className="text-xs font-medium text-amber-400 hover:underline"
-              >
-                Bỏ chọn tỉnh
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-[590px] overflow-y-auto space-y-2 pr-1">
-            {visibleProvinces.map((p, idx) => {
-              const isSelected = provinceFilter === p.province;
-              return (
+          {activeProvinceSummary ? (
+            <>
+              <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    Chi nhánh tại {activeProvinceSummary.province} ({sortedProvinceBranches.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Bấm vào chi nhánh để định vị trên bản đồ
+                  </p>
+                </div>
                 <button
-                  key={p.province}
                   type="button"
-                  onClick={() => focusProvince(p)}
-                  className={`w-full rounded-xl border p-3 text-left transition-all ${
-                    isSelected
-                      ? 'border-amber-500/60 bg-amber-500/15'
-                      : 'border-slate-800/80 bg-slate-950/60 hover:border-slate-700 hover:bg-slate-800/50'
-                  }`}
+                  onClick={() => selectProvince('ALL')}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-amber-400 hover:underline"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-800 font-mono text-[10px] font-bold text-slate-300">
-                        {idx + 1}
-                      </span>
-                      <span className="truncate text-sm font-semibold text-white">
-                        {p.province}
-                      </span>
-                    </div>
-                    <span className="shrink-0 font-mono text-xs font-bold text-amber-300">
-                      {p.avgMonthlyRevenue
-                        ? `${formatMillions(p.avgMonthlyRevenue)}/CN`
-                        : 'Chưa có DT'}
-                    </span>
-                  </div>
-
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>
-                      {p.totalBranches} CN ({p.branchesWithRevenue} có DT)
-                    </span>
-                    <span className="font-mono text-emerald-300">
-                      Tổng: {formatCompactVnd(p.totalMonthlyRevenue)}/th
-                    </span>
-                  </div>
-
-                  {p.topBranchName && (
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
-                      <span className="truncate pr-2">
-                        Top: <span className="text-slate-300">{p.topBranchName}</span>
-                      </span>
-                      <span className="shrink-0 font-mono text-sky-300">
-                        {formatPercent(p.avgPurchaseRatio)} kho
-                      </span>
-                    </div>
-                  )}
+                  <ArrowLeft className="h-3 w-3" />
+                  23 tỉnh
                 </button>
-              );
-            })}
-          </div>
+              </div>
+
+              <div className="max-h-[620px] overflow-y-auto space-y-2 pr-1">
+                {sortedProvinceBranches.map((item) => {
+                  const { branch, geo } = item;
+                  const isSelected = selectedItem?.branch.branchCode === branch.branchCode;
+                  return (
+                    <div
+                      key={branch.branchCode}
+                      onClick={() => focusBranch(item)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          focusBranch(item);
+                        }
+                      }}
+                      className={`cursor-pointer rounded-xl border p-3 transition-all ${
+                        isSelected
+                          ? 'border-amber-500/70 bg-amber-500/15'
+                          : 'border-slate-800/80 bg-slate-950/60 hover:border-slate-700 hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <span className="font-mono text-[11px] font-bold text-amber-300">
+                            {branch.branchCode}
+                          </span>
+                          <span className="truncate text-sm font-semibold text-white">
+                            {branch.branchName}
+                          </span>
+                        </div>
+                        <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+                          Tier {branch.tier}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        {geo.district}
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between text-xs">
+                        <span className="font-mono font-bold text-amber-300">
+                          {branch.avgMonthlyRevenue
+                            ? `${formatMillions(branch.avgMonthlyRevenue)}/th`
+                            : 'Chưa có DT CSV'}
+                        </span>
+                        <span className="font-mono text-sky-300">
+                          {branch.avgPurchaseRatio
+                            ? `Kho ${formatPercent(branch.avgPurchaseRatio)}`
+                            : branch.avgMonthlyNetPurchase
+                              ? `Nhập ${formatMillions(branch.avgMonthlyNetPurchase)}`
+                              : '—'}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-slate-800/60 pt-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectBranch(branch);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-300"
+                        >
+                          <Eye className="h-3 w-3" />
+                          Soi HĐ
+                        </button>
+                        {branch.avgMonthlyRevenue && branch.avgPurchaseRatio && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSimulateFromBranch(branch);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500 hover:text-slate-950"
+                          >
+                            <Calculator className="h-3 w-3" />
+                            Mô phỏng
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    Doanh thu theo Tỉnh / Thành phố ({visibleProvinces.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Bấm vào 1 tỉnh để hiện riêng tỉnh đó trên bản đồ
+                  </p>
+                </div>
+              </div>
+
+              <div className="max-h-[620px] overflow-y-auto space-y-2 pr-1">
+                {visibleProvinces.map((p, idx) => (
+                  <button
+                    key={p.province}
+                    type="button"
+                    onClick={() => selectProvince(p.province)}
+                    className="w-full rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-left transition-all hover:border-amber-500/50 hover:bg-slate-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 truncate">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-800 font-mono text-[10px] font-bold text-slate-300">
+                          {idx + 1}
+                        </span>
+                        <span className="truncate text-sm font-semibold text-white">
+                          {p.province}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-bold text-amber-300">
+                        {p.avgMonthlyRevenue
+                          ? `${formatMillions(p.avgMonthlyRevenue)}/CN`
+                          : 'Chưa có DT'}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                      <span>
+                        {p.totalBranches} CN ({p.branchesWithRevenue} có DT)
+                      </span>
+                      <span className="font-mono text-emerald-300">
+                        Tổng: {formatCompactVnd(p.totalMonthlyRevenue)}/th
+                      </span>
+                    </div>
+
+                    {p.topBranchName && (
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                        <span className="truncate pr-2">
+                          Top: <span className="text-slate-300">{p.topBranchName}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-sky-300">
+                          {formatPercent(p.avgPurchaseRatio)} kho
+                        </span>
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

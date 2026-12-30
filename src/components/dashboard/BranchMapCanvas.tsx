@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { formatMillions, formatPercent } from '@/lib/format';
@@ -25,14 +25,33 @@ export interface MapViewportTarget {
   nonce: number;
 }
 
+interface ProvinceGeoFeature {
+  type: 'Feature';
+  properties: {
+    province: string;
+    sourceName?: string;
+  };
+  geometry: {
+    type: 'Polygon' | 'MultiPolygon';
+    coordinates: number[][][] | number[][][][];
+  };
+}
+
+interface ProvinceFeatureCollection {
+  type: 'FeatureCollection';
+  features: ProvinceGeoFeature[];
+}
+
 interface BranchMapCanvasProps {
   items: MappedBranchItem[];
   tileStyle: MapTileStyle;
   colorMode: MapColorMode;
   showWarehouses: boolean;
+  selectedProvince: string; // 'ALL' hoặc tên tỉnh cụ thể
   selectedBranchCode: string | null;
   viewportTarget: MapViewportTarget | null;
   onSelectBranch: (item: MappedBranchItem) => void;
+  onSelectProvince: (province: string) => void;
 }
 
 const TILE_CONFIGS: Record<
@@ -65,18 +84,25 @@ const TILE_CONFIGS: Record<
   },
 };
 
+const WORLD_OUTER_RING: L.LatLngExpression[] = [
+  [-85, -180],
+  [-85, 180],
+  [85, 180],
+  [85, -180],
+];
+
 function getRevenueColor(branch: BranchReconciliation): string {
   switch (branch.tier) {
     case 'S':
-      return '#f59e0b'; // Vàng hổ phách >= 1.2 tỷ
+      return '#f59e0b';
     case 'A':
-      return '#10b981'; // Xanh ngọc 800tr - 1.2 tỷ
+      return '#10b981';
     case 'B':
-      return '#38bdf8'; // Xanh dương 500tr - 800tr
+      return '#38bdf8';
     case 'C':
-      return '#a855f7'; // Tím < 500tr
+      return '#a855f7';
     default:
-      return '#64748b'; // Xám (chưa nhập DT CSV)
+      return '#64748b';
   }
 }
 
@@ -89,17 +115,21 @@ function getCogsColor(branch: BranchReconciliation): string {
   return '#f43f5e';
 }
 
-function getMarkerRadius(branch: BranchReconciliation, isSelected: boolean): number {
+function getMarkerRadius(
+  branch: BranchReconciliation,
+  isSelected: boolean,
+  isIsolatedProvince: boolean
+): number {
   const rev = branch.avgMonthlyRevenue;
-  let base = 5;
+  let base = isIsolatedProvince ? 6.5 : 5;
   if (rev !== null && rev > 0) {
     if (rev >= 1_800_000_000) base = 17;
-    else if (rev >= 1_200_000_000) base = 14;
-    else if (rev >= 800_000_000) base = 11.5;
-    else if (rev >= 500_000_000) base = 9;
-    else base = 7;
+    else if (rev >= 1_200_000_000) base = 14.5;
+    else if (rev >= 800_000_000) base = 12;
+    else if (rev >= 500_000_000) base = 9.5;
+    else base = 7.5;
   }
-  return isSelected ? base + 3 : base;
+  return isSelected ? base + 3.5 : base;
 }
 
 function escapeHtml(text: string): string {
@@ -110,24 +140,76 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/**
+ * Trích xuất các vòng ranh giới ngoài (outer rings) của 1 Feature Polygon/MultiPolygon
+ * ở định dạng [lat, lng] để tạo lỗ khoét (holes) trong Inverse Mask Polygon của Leaflet.
+ */
+function extractProvinceOuterRings(
+  feature: ProvinceGeoFeature
+): L.LatLngExpression[][] {
+  const rings: L.LatLngExpression[][] = [];
+  if (feature.geometry.type === 'Polygon') {
+    const coords = feature.geometry.coordinates as number[][][];
+    const outer = coords[0];
+    if (outer && outer.length >= 3) {
+      rings.push(outer.map((pt) => [pt[1] ?? 0, pt[0] ?? 0]));
+    }
+  } else if (feature.geometry.type === 'MultiPolygon') {
+    const polys = feature.geometry.coordinates as number[][][][];
+    for (const poly of polys) {
+      const outer = poly[0];
+      if (outer && outer.length >= 3) {
+        rings.push(outer.map((pt) => [pt[1] ?? 0, pt[0] ?? 0]));
+      }
+    }
+  }
+  return rings;
+}
+
 export function BranchMapCanvas({
   items,
   tileStyle,
   colorMode,
   showWarehouses,
+  selectedProvince,
   selectedBranchCode,
   viewportTarget,
   onSelectBranch,
+  onSelectProvince,
 }: BranchMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const labelLayerRef = useRef<L.TileLayer | null>(null);
+  const boundaryLayerRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const warehousesLayerRef = useRef<L.LayerGroup | null>(null);
-  const onSelectRef = useRef(onSelectBranch);
 
+  const onSelectRef = useRef(onSelectBranch);
+  const onSelectProvinceRef = useRef(onSelectProvince);
   onSelectRef.current = onSelectBranch;
+  onSelectProvinceRef.current = onSelectProvince;
+
+  const [geoCollection, setGeoCollection] =
+    useState<ProvinceFeatureCollection | null>(null);
+
+  // Tải GeoJSON ranh giới 23 tỉnh 1 lần duy nhất
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/geo/yagami-provinces.geojson')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: ProvinceFeatureCollection | null) => {
+        if (!cancelled && json?.features) {
+          setGeoCollection(json);
+        }
+      })
+      .catch((err) => {
+        console.error('Không thể tải GeoJSON ranh giới tỉnh:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Khởi tạo bản đồ Leaflet 1 lần duy nhất
   useEffect(() => {
@@ -142,6 +224,7 @@ export function BranchMapCanvas({
     });
 
     mapRef.current = map;
+    boundaryLayerRef.current = L.layerGroup().addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
     warehousesLayerRef.current = L.layerGroup().addTo(map);
 
@@ -150,6 +233,7 @@ export function BranchMapCanvas({
       mapRef.current = null;
       tileLayerRef.current = null;
       labelLayerRef.current = null;
+      boundaryLayerRef.current = null;
       markersLayerRef.current = null;
       warehousesLayerRef.current = null;
     };
@@ -183,14 +267,114 @@ export function BranchMapCanvas({
     }
   }, [tileStyle]);
 
-  // Vẽ lại các điểm chi nhánh khi bộ lọc hoặc chế độ màu thay đổi
+  // Vẽ lớp ranh giới tỉnh & hiệu ứng cô lập (Inverse Mask + FitBounds) khi chọn riêng 1 tỉnh
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = boundaryLayerRef.current;
+    if (!map || !layer) return;
+
+    layer.clearLayers();
+    if (!geoCollection) return;
+
+    if (selectedProvince === 'ALL') {
+      // Toàn bản đồ: vẽ ranh giới mảnh cho 23 tỉnh và cho phép click thẳng vào 1 tỉnh để cô lập
+      const allLayer = L.geoJSON(
+        geoCollection as unknown as GeoJSON.GeoJsonObject,
+        {
+          style: () => ({
+            color: '#475569',
+            weight: 1,
+            opacity: 0.55,
+            fillColor: '#1e293b',
+            fillOpacity: 0.06,
+          }),
+          onEachFeature: (feature, featureLayer) => {
+            const provName = (feature.properties as { province?: string })?.province;
+            if (!provName) return;
+
+            featureLayer.on('mouseover', () => {
+              (featureLayer as L.Path).setStyle({
+                color: '#f59e0b',
+                weight: 1.8,
+                fillColor: '#f59e0b',
+                fillOpacity: 0.14,
+              });
+            });
+            featureLayer.on('mouseout', () => {
+              (featureLayer as L.Path).setStyle({
+                color: '#475569',
+                weight: 1,
+                fillColor: '#1e293b',
+                fillOpacity: 0.06,
+              });
+            });
+            featureLayer.on('click', () => {
+              onSelectProvinceRef.current(provName);
+            });
+          },
+        }
+      );
+      allLayer.addTo(layer);
+      return;
+    }
+
+    // Chế độ CÔ LẬP RIÊNG 1 TỈNH
+    const targetFeature = geoCollection.features.find(
+      (f) => f.properties.province === selectedProvince
+    );
+    if (!targetFeature) return;
+
+    // 1. Tạo lớp phủ che mờ toàn bộ khu vực NGOÀI tỉnh đang chọn (Inverse Mask)
+    const holes = extractProvinceOuterRings(targetFeature);
+    if (holes.length > 0) {
+      const maskPolygon = L.polygon([WORLD_OUTER_RING, ...holes], {
+        stroke: false,
+        fillColor: tileStyle === 'street' ? '#0f172a' : '#050811',
+        fillOpacity: tileStyle === 'street' ? 0.72 : 0.86,
+        interactive: false,
+      });
+      maskPolygon.addTo(layer);
+    }
+
+    // 2. Vẽ đường viền phát sáng đúng ranh giới tỉnh đang chọn
+    const highlightLayer = L.geoJSON(
+      targetFeature as unknown as GeoJSON.GeoJsonObject,
+      {
+        style: {
+          color: '#fbbf24',
+          weight: 2.8,
+          opacity: 0.98,
+          fillColor: '#f59e0b',
+          fillOpacity: 0.07,
+          interactive: false,
+        },
+      }
+    );
+    highlightLayer.addTo(layer);
+
+    // 3. Tự động FitBounds ôm khít ranh giới tỉnh + toàn bộ chi nhánh trong tỉnh
+    const combinedBounds = highlightLayer.getBounds();
+    for (const item of items) {
+      combinedBounds.extend([item.geo.lat, item.geo.lng]);
+    }
+    if (combinedBounds.isValid() && !viewportTarget) {
+      map.fitBounds(combinedBounds, {
+        padding: [36, 36],
+        maxZoom: 11,
+        animate: true,
+        duration: 0.75,
+      });
+    }
+  }, [geoCollection, selectedProvince, tileStyle, items, viewportTarget]);
+
+  // Vẽ lại các điểm chi nhánh
   useEffect(() => {
     const layer = markersLayerRef.current;
     if (!layer) return;
 
     layer.clearLayers();
+    const isIsolated = selectedProvince !== 'ALL';
 
-    // Vẽ chi nhánh chưa có DT trước, chi nhánh doanh thu cao lên trên cùng để dễ click
     const sortedItems = [...items].sort(
       (a, b) =>
         (a.branch.avgMonthlyRevenue ?? -1) - (b.branch.avgMonthlyRevenue ?? -1)
@@ -201,7 +385,7 @@ export function BranchMapCanvas({
       const isSelected = branch.branchCode === selectedBranchCode;
       const fillColor =
         colorMode === 'revenue' ? getRevenueColor(branch) : getCogsColor(branch);
-      const radius = getMarkerRadius(branch, isSelected);
+      const radius = getMarkerRadius(branch, isSelected, isIsolated);
       const hasRev =
         branch.avgMonthlyRevenue !== null && branch.avgMonthlyRevenue > 0;
 
@@ -209,9 +393,9 @@ export function BranchMapCanvas({
         radius,
         fillColor,
         color: isSelected ? '#ffffff' : hasRev ? '#0f172a' : '#94a3b8',
-        weight: isSelected ? 3 : hasRev ? 1.5 : 1,
+        weight: isSelected ? 3 : hasRev ? 1.8 : 1,
         opacity: 1,
-        fillOpacity: isSelected ? 0.96 : hasRev ? 0.82 : 0.45,
+        fillOpacity: isSelected ? 0.98 : hasRev ? 0.88 : 0.55,
       });
 
       const tooltipHtml = `
@@ -249,9 +433,9 @@ export function BranchMapCanvas({
 
       marker.addTo(layer);
     }
-  }, [items, colorMode, selectedBranchCode]);
+  }, [items, colorMode, selectedBranchCode, selectedProvince]);
 
-  // Vẽ 2 Tổng kho phân phối KiotViet
+  // Vẽ 2 Tổng kho phân phối KiotViet (khi cô lập 1 tỉnh thì chỉ hiện kho nằm trong tỉnh đó)
   useEffect(() => {
     const layer = warehousesLayerRef.current;
     if (!layer) return;
@@ -259,7 +443,12 @@ export function BranchMapCanvas({
     layer.clearLayers();
     if (!showWarehouses) return;
 
-    for (const w of WAREHOUSE_GEO_LOCATIONS) {
+    const visibleWarehouses =
+      selectedProvince === 'ALL'
+        ? WAREHOUSE_GEO_LOCATIONS
+        : WAREHOUSE_GEO_LOCATIONS.filter((w) => w.province === selectedProvince);
+
+    for (const w of visibleWarehouses) {
       const icon = L.divIcon({
         className: 'yagami-warehouse-pin',
         html: `
@@ -291,9 +480,9 @@ export function BranchMapCanvas({
       );
       pin.addTo(layer);
     }
-  }, [showWarehouses]);
+  }, [showWarehouses, selectedProvince]);
 
-  // Bay mượt tới Tỉnh / Chi nhánh / Toàn miền Nam khi người dùng bấm chọn
+  // Bay mượt tới tọa độ được yêu cầu thủ công (chọn vùng, tìm chi nhánh hoặc reset toàn miền Nam)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !viewportTarget) return;

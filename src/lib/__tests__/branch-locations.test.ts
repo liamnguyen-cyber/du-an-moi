@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   buildRegionalStats,
   getAllMappedBranchCodes,
@@ -47,5 +49,22 @@ describe('branch-locations geo coverage', () => {
       0
     );
     expect(totalBranchesAcrossRegions).toBe(payload.branches.length);
+
+    // Đảm bảo file GeoJSON ranh giới tỉnh có đủ 100% các tỉnh xuất hiện trong chuỗi
+    const geojsonPath = path.resolve(
+      process.cwd(),
+      'public',
+      'geo',
+      'yagami-provinces.geojson'
+    );
+    const geojson = JSON.parse(fs.readFileSync(geojsonPath, 'utf8')) as {
+      features: Array<{ properties: { province: string } }>;
+    };
+    const geoProvinces = new Set(
+      geojson.features.map((f) => f.properties.province)
+    );
+    for (const p of provinces) {
+      expect(geoProvinces.has(p.province)).toBe(true);
+    }
   });
 });
