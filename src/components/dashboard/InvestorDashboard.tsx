@@ -6,6 +6,7 @@ import {
   Calculator,
   ClipboardCheck,
   Loader2,
+  Map as MapIcon,
   Printer,
   RefreshCw,
   Store,
@@ -14,6 +15,7 @@ import { AlertDialog, type AlertVariant } from '@/components/ui/AlertDialog';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { BranchDetailDrawer } from '@/components/dashboard/BranchDetailDrawer';
 import { BranchExplorer } from '@/components/dashboard/BranchExplorer';
+import { BranchMapExplorer } from '@/components/dashboard/BranchMapExplorer';
 import { DataAuditPanel } from '@/components/dashboard/DataAuditPanel';
 import { ExecutiveOverview } from '@/components/dashboard/ExecutiveOverview';
 import { InvestmentSimulator } from '@/components/dashboard/InvestmentSimulator';
@@ -29,7 +31,7 @@ interface InvestorDashboardProps {
   initialData: AnalyticsPayload;
 }
 
-type ActiveTab = 'overview' | 'simulator' | 'branches' | 'audit';
+type ActiveTab = 'overview' | 'simulator' | 'map' | 'branches' | 'audit';
 
 export function InvestorDashboard({ initialData }: InvestorDashboardProps) {
   const [data, setData] = useState<AnalyticsPayload>(initialData);
@@ -206,6 +208,12 @@ export function InvestorDashboard({ initialData }: InvestorDashboardProps) {
       badge: 'Pitch',
     },
     {
+      id: 'map',
+      label: 'Bản đồ Khu vực',
+      icon: <MapIcon className="h-4 w-4" />,
+      badge: String(data.overview.totalCsvBranches),
+    },
+    {
       id: 'branches',
       label: 'Chi tiết từng chi nhánh',
       icon: <Store className="h-4 w-4" />,
@@ -364,6 +372,14 @@ export function InvestorDashboard({ initialData }: InvestorDashboardProps) {
             }}
             onApplyBenchmark={handleApplyBenchmark}
             onResetDefaults={handleResetDefaults}
+          />
+        )}
+
+        {activeTab === 'map' && (
+          <BranchMapExplorer
+            data={data}
+            onInspectBranch={(b) => setSelectedBranch(b)}
+            onSimulateFromBranch={handleSimulateFromBranch}
           />
         )}
 
